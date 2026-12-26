@@ -2,6 +2,7 @@ package com.yorunoken.speakNoBlocks.client.util;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.yorunoken.speakNoBlocks.SpeakNoBlocks;
 import com.yorunoken.speakNoBlocks.config.ModConfig;
 import com.yorunoken.speakNoBlocks.network.VoicePacketPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -15,100 +16,138 @@ import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
 import javax.sound.sampled.TargetDataLine;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 public class VoskHandler {
-    private Model model;
-    private Recognizer recognizer;
-    private Thread listenerThread;
-    private boolean isRunning = false;
-    public static String status = "Stopped";
+    public enum State {
+        STOPPED,
+        LOADING,
+        LISTENING,
+        /** Asked to stop, but the model and microphone are not released yet. */
+        STOPPING,
+        ERROR
+    }
 
     private static final float SAMPLE_RATE = 16000.0f;
 
-    public boolean isActive() {
-        return isRunning;
+    // Only changed while holding the lock on this object
+    private volatile State state = State.STOPPED;
+    private volatile String error = "";
+    private Thread listenerThread;
+
+    public State getState() {
+        return state;
     }
 
-    public void start() {
-        if (isRunning) return;
+    /** Whether the voice model is loaded, being loaded or being released. */
+    public boolean isActive() {
+        return state != State.STOPPED && state != State.ERROR;
+    }
 
-        status = "Starting...";
+    public String getStatus() {
+        return switch (state) {
+            case STOPPED -> "Stopped";
+            case LOADING -> "Loading model...";
+            case LISTENING -> "Listening";
+            case STOPPING -> "Stopping...";
+            case ERROR -> "Error: " + error;
+        };
+    }
 
-        listenerThread = new Thread(this::runRecognitionLoop, "Vosk Listener thread");
+    public synchronized void start() {
+        // Also refuses while stopping, as the previous model is still in memory
+        if (isActive()) return;
+
+        state = State.LOADING;
+        listenerThread = new Thread(this::run, "Vosk Listener thread");
         listenerThread.start();
     }
 
-    public void stop() {
-        if (!isRunning) return;
+    public synchronized void stop() {
+        if (isActive()) state = State.STOPPING;
+    }
 
-        status = "Stopping...";
-        isRunning = false;
+    /** Stops listening and waits until the model and microphone are released. Don't call this from the render thread. */
+    public void stopAndWait() throws InterruptedException {
+        Thread thread;
+        synchronized (this) {
+            stop();
+            thread = listenerThread;
+        }
+        if (thread != null) thread.join();
+    }
 
-        if (listenerThread != null) {
-            listenerThread.interrupt();
+    private void run() {
+        String failure = null;
+        try {
+            listen();
+        } catch (LinkageError e) {
+            // Vosk's native library is missing or can't run on this system
+            SpeakNoBlocks.LOGGER.error("Could not load the Vosk native library", e);
+            failure = "voice recognition is not supported on this computer";
+        } catch (Throwable e) {
+            SpeakNoBlocks.LOGGER.error("Voice recognition failed", e);
+            failure = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+        }
+
+        // Everything is released by now, so it's safe to start again
+        synchronized (this) {
+            error = failure;
+            state = failure == null ? State.STOPPED : State.ERROR;
         }
     }
 
-    private void runRecognitionLoop() {
-        try {
-            LibVosk.setLogLevel(LogLevel.DEBUG);
+    private void listen() throws Exception {
+        Path modelPath = MinecraftClient.getInstance().runDirectory.toPath().toAbsolutePath().resolve("vosk-model");
+        if (!Files.isDirectory(modelPath)) {
+            throw new IOException("no voice model found, download it first");
+        }
 
-            String modelPath = MinecraftClient.getInstance().runDirectory.getAbsolutePath() + "/vosk-model";
-            System.out.println("loading vosk from: " + modelPath);
+        // Checked before loading the model, which is slow and needs a lot of memory
+        AudioFormat format = new AudioFormat(SAMPLE_RATE, 16, 1, true, false);
+        DataLine.Info info = new DataLine.Info(TargetDataLine.class, format);
+        if (!AudioSystem.isLineSupported(info)) {
+            throw new IOException("no supported microphone found");
+        }
 
-            this.model = new Model(modelPath);
-            this.recognizer = new Recognizer(model, SAMPLE_RATE);
+        LibVosk.setLogLevel(LogLevel.DEBUG);
+        SpeakNoBlocks.LOGGER.info("Loading the voice model from {}", modelPath);
 
-            AudioFormat format = new AudioFormat(SAMPLE_RATE, 16, 1, true, false);
-            DataLine.Info info = new DataLine.Info(TargetDataLine.class, format);
+        try (Model model = new Model(modelPath.toString());
+             Recognizer recognizer = new Recognizer(model, SAMPLE_RATE);
+             TargetDataLine microphone = (TargetDataLine) AudioSystem.getLine(info)) {
 
-            if (!AudioSystem.isLineSupported(info)) {
-                System.err.println("Microphone not supported with this format!");
-                return;
-            }
-
-            TargetDataLine microphone = (TargetDataLine) AudioSystem.getLine(info);
-            microphone.open();
+            microphone.open(format);
             microphone.start();
 
-            System.out.println("Vosk is listening...");
-            isRunning = true;
-            status = "Listening";
-
-            int bufferSize = 2000;
-            byte[] b = new byte[bufferSize];
-
-            while (isRunning) {
-                int bytesRead = microphone.read(b, 0, b.length);
-
-                if (bytesRead > 0) {
-                    String jsonStr = null;
-
-                    if (recognizer.acceptWaveForm(b, bytesRead)) {
-                        jsonStr = recognizer.getResult();
-                    } else {
-                        jsonStr = recognizer.getPartialResult();
-                    }
-                    processVoiceCommand(jsonStr);
-                }
+            synchronized (this) {
+                if (state != State.LOADING) return; // stopped while loading
+                state = State.LISTENING;
             }
+            SpeakNoBlocks.LOGGER.info("Listening for voice commands");
 
-            microphone.close();
-            recognizer.close();
-            model.close();
-            status = "Stopped";
-        } catch(Exception e) {
-            e.printStackTrace();
-            status = "Error: " + e.getMessage();
-            isRunning = false;
+            byte[] buffer = new byte[2000];
+            while (state == State.LISTENING) {
+                int bytesRead = microphone.read(buffer, 0, buffer.length);
+                if (bytesRead <= 0) {
+                    throw new IOException("the microphone stopped working");
+                }
+
+                String json = recognizer.acceptWaveForm(buffer, bytesRead)
+                        ? recognizer.getResult()
+                        : recognizer.getPartialResult();
+                processVoiceCommand(recognizer, json);
+            }
         }
     }
 
-    private void processVoiceCommand(String json) {
+    private void processVoiceCommand(Recognizer recognizer, String json) {
         if (json == null || json.isEmpty()) return;
 
         try {

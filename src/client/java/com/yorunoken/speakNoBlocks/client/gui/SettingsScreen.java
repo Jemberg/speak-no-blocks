@@ -67,9 +67,10 @@ public class SettingsScreen extends Screen {
     }
 
     private void updateButtons() {
-        boolean voiceActive = SpeakNoBlocksClient.speechHandler.isActive();
+        VoskHandler handler = SpeakNoBlocksClient.speechHandler;
         if (this.toggleBtn != null) {
-            this.toggleBtn.setMessage(voiceActive ? Text.of("Stop Voice") : Text.of("Start Voice"));
+            this.toggleBtn.setMessage(handler.isActive() ? Text.of("Stop Voice") : Text.of("Start Voice"));
+            this.toggleBtn.active = handler.getState() != VoskHandler.State.STOPPING;
         }
 
         if (this.downloadBtn != null) {
@@ -96,9 +97,13 @@ public class SettingsScreen extends Screen {
 
         context.drawCenteredTextWithShadow(this.textRenderer, this.title, this.width / 2, 20, 0xFFFFFFFF);
 
-        String voiceStatus = VoskHandler.status;
-        int voiceColor = voiceStatus.equals("Listening") ? 0xFF55FF55 : (voiceStatus.startsWith("Error") ? 0xFFFF5555 : 0xFFAAAAAA);
-        context.drawCenteredTextWithShadow(this.textRenderer, Text.of("Voice Status: " + voiceStatus), this.width / 2, this.toggleBtn.getY() - 15, voiceColor);
+        VoskHandler handler = SpeakNoBlocksClient.speechHandler;
+        int voiceColor = switch (handler.getState()) {
+            case LISTENING -> 0xFF55FF55;
+            case ERROR -> 0xFFFF5555;
+            default -> 0xFFAAAAAA;
+        };
+        context.drawCenteredTextWithShadow(this.textRenderer, Text.of("Voice Status: " + handler.getStatus()), this.width / 2, this.toggleBtn.getY() - 15, voiceColor);
 
         String dlStatus = VoskDownloader.status;
         int dlColor = dlStatus.startsWith("Done") ? 0xFF55FF55 : (dlStatus.startsWith("Error") ? 0xFFFF5555 : 0xFFFFFFFF);

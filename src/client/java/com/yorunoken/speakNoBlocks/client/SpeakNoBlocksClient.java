@@ -10,6 +10,5 @@ public class SpeakNoBlocksClient implements ClientModInitializer {
     public void onInitializeClient() {
         speechHandler = new VoskHandler();
         speechHandler.start();
-        System.out.println("Started speech handler");
     }
 }
