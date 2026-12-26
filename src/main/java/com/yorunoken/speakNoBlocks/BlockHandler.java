@@ -6,36 +6,44 @@ import net.minecraft.block.Blocks;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
-import net.minecraft.sound.SoundCategory;
-import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
+
+import java.util.LinkedHashSet;
 import java.util.Set;
 
+/**
+ * Breaks the target blocks in the chunks that were around each player when this was created,
+ * so that players can still get out of there before {@link #breakBlocks()} is called.
+ */
 public class BlockHandler {
     // 1 means the player's chunk and the 8 around it (3x3)
     private static final int CHUNK_RADIUS = 1;
 
-    private final MinecraftServer server;
+    private record TargetChunk(ServerWorld world, ChunkPos pos) {}
+
+    private final Set<TargetChunk> targetChunks = new LinkedHashSet<>();
     private final Set<Block> targetBlocks;
 
     public BlockHandler(MinecraftServer server, Set<Block> targetBlocks) {
-        this.server = server;
         this.targetBlocks = targetBlocks;
-    }
 
-    public void breakBlocks() {
         for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-            ServerWorld world = player.getServerWorld();
             ChunkPos center = player.getChunkPos();
 
             for (int x = center.x - CHUNK_RADIUS; x <= center.x + CHUNK_RADIUS; x++) {
                 for (int z = center.z - CHUNK_RADIUS; z <= center.z + CHUNK_RADIUS; z++) {
-                    // Skip chunks that aren't loaded, as loading or generating them would freeze the server
-                    if (world.getChunkManager().getWorldChunk(x, z) != null) {
-                        breakBlocksInChunk(world, new ChunkPos(x, z));
-                    }
+                    targetChunks.add(new TargetChunk(player.getServerWorld(), new ChunkPos(x, z)));
                 }
+            }
+        }
+    }
+
+    public void breakBlocks() {
+        for (TargetChunk chunk : targetChunks) {
+            // Skip chunks that aren't loaded, as loading or generating them would freeze the server
+            if (chunk.world.getChunkManager().getWorldChunk(chunk.pos.x, chunk.pos.z) != null) {
+                breakBlocksInChunk(chunk.world, chunk.pos);
             }
         }
     }

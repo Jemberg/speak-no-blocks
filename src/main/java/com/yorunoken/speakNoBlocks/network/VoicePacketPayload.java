@@ -9,10 +9,20 @@ import net.minecraft.util.Identifier;
 
 import java.util.List;
 
-public record VoicePacketPayload(List<String> blockIds) implements CustomPayload {
-    public static final CustomPayload.Id<VoicePacketPayload> ID = new CustomPayload.Id<>(Identifier.of(SpeakNoBlocks.MOD_ID, "block_ids"));
+/**
+ * @param word     the trigger word that was detected
+ * @param sentence what the player said up to and including that word
+ * @param blockIds the blocks to break
+ */
+public record VoicePacketPayload(String word, String sentence, List<String> blockIds) implements CustomPayload {
+    // Not "block_ids" as in v1.0, whose packets had no word and sentence and can't be read anymore
+    public static final CustomPayload.Id<VoicePacketPayload> ID = new CustomPayload.Id<>(Identifier.of(SpeakNoBlocks.MOD_ID, "voice_trigger"));
 
-    public static final PacketCodec<RegistryByteBuf, VoicePacketPayload> CODEC = PacketCodec.tuple(PacketCodecs.STRING.collect(PacketCodecs.toList()), VoicePacketPayload::blockIds, VoicePacketPayload::new);
+    public static final PacketCodec<RegistryByteBuf, VoicePacketPayload> CODEC = PacketCodec.tuple(
+            PacketCodecs.STRING, VoicePacketPayload::word,
+            PacketCodecs.STRING, VoicePacketPayload::sentence,
+            PacketCodecs.STRING.collect(PacketCodecs.toList()), VoicePacketPayload::blockIds,
+            VoicePacketPayload::new);
 
     @Override
     public Id<? extends CustomPayload> getId() {

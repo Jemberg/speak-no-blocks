@@ -172,7 +172,7 @@ public class VoskHandler {
                 System.out.println("Matched: " + keyword);
                 System.out.println("Blocks to destroy: " + blocks);
 
-                ClientPlayNetworking.send(new VoicePacketPayload(blocks));
+                ClientPlayNetworking.send(new VoicePacketPayload(keyword, text, blocks));
                 recognizer.reset();
             }
 

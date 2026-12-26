@@ -61,7 +61,8 @@ The config file is located at `config/speak-no-blocks.json`.
 1. Ensure your microphone is set as the default input device in your OS.
 2. Join the server.
 3. Speak the name of a block ("wood" destroys all types of wood for example).
-4. Matching blocks are destroyed in the 3×3 chunks (48×48 blocks, at every height) around each player.
+4. The chat shows everyone which word was detected and the sentence it was in.
+5. After 5 seconds, matching blocks are destroyed in the 3×3 chunks (48×48 blocks, at every height) around where each player was when the word was detected. That's your time to get out!
 
 ## Developer Info
 
