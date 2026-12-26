@@ -41,12 +41,17 @@ The config file is located at `config/speak-no-blocks.json`.
 
 ```json
 {
-  "voiceCommands": [...]
+  "voiceCommands": [
+    {
+      "triggers": ["sand", "send"],
+      "blocks": ["minecraft:sand", "minecraft:red_sand"]
+    }
+  ]
 }
 
 ```
 
-`voiceCommands` is used to determine what blocks will break when players say what word.
+- `voiceCommands` is used to determine what blocks will break when players say what word. This is read from each player's own config. Entries without `triggers` or `blocks` are skipped, with a warning in the log.
 
 ## Usage
 
