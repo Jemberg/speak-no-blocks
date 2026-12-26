@@ -1,5 +1,6 @@
 package com.yorunoken.speakNoBlocks.client.util;
 
+import com.yorunoken.speakNoBlocks.SpeakNoBlocks;
 import net.minecraft.client.MinecraftClient;
 import org.apache.commons.io.FileUtils;
 
@@ -8,6 +9,9 @@ import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -15,81 +19,122 @@ import java.util.zip.ZipInputStream;
 public class VoskDownloader {
 
     private static final String MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-en-us-0.22.zip";
+    // Has to be updated together with MODEL_URL
+    private static final String MODEL_SHA256 = "47f9a81ebb039dbb0bd319175c36ac393c0893b796c2b6303e64cf58c27b69f6";
 
-    public static String status = "Ready";
-    public static boolean isDownloading = false;
-    public static float progress = 0.0f;
+    private static final int TIMEOUT_MS = 30_000;
 
-    public static void startDownload(Runnable onComplete) {
+    public static volatile String status = "Ready";
+    public static volatile boolean isDownloading = false;
+    public static volatile float progress = 0.0f;
+
+    public static void startDownload(VoskHandler handler) {
         if (isDownloading) return;
         isDownloading = true;
         progress = 0.0f;
+        status = "Starting Download...";
+        handler.stop();
 
         new Thread(() -> {
             try {
                 Path gameDir = MinecraftClient.getInstance().runDirectory.toPath();
-                Path finalDest = gameDir.resolve("vosk-model");
-                Path tempZip = gameDir.resolve("vosk_temp.zip");
-                Path tempExtractDir = gameDir.resolve("vosk_temp_extract");
-
-                status = "Cleaning up...";
-                deletePath(finalDest);
-                deletePath(tempZip);
-                deletePath(tempExtractDir);
-
-                status = "Starting Download...";
-
-                URL url = URI.create(MODEL_URL).toURL();
-                URLConnection connection = url.openConnection();
-                long fileSize = connection.getContentLengthLong();
-
-                try (BufferedInputStream in = new BufferedInputStream(connection.getInputStream());
-                     FileOutputStream out = new FileOutputStream(tempZip.toFile())) {
-
-                    byte[] dataBuffer = new byte[8192]; // 8KB buffer
-                    int bytesRead;
-                    long totalRead = 0;
-
-                    while ((bytesRead = in.read(dataBuffer, 0, 1024)) != -1) {
-                        out.write(dataBuffer, 0, bytesRead);
-                        totalRead += bytesRead;
-
-                        if (fileSize > 0) {
-                            progress = (float) totalRead / fileSize;
-                            int percent = (int) (progress * 100);
-                            status = "Downloading: " + percent + "%";
-                        }
-                    }
-                }
-
-                status = "Unzipping (this may take a moment)...";
-                unzip(tempZip, tempExtractDir);
-
-                Path modelRoot = findModelRoot(tempExtractDir);
-
-                if (modelRoot == null) {
-                    throw new IOException("Downloaded zip does not contain a valid model structure!");
-                }
-
-                status = "Installing...";
-                if (!Files.exists(finalDest.getParent())) Files.createDirectories(finalDest.getParent());
-                Files.move(modelRoot, finalDest, StandardCopyOption.ATOMIC_MOVE);
-
-                deletePath(tempZip);
-                deletePath(tempExtractDir);
+                downloadAndInstall(gameDir, URI.create(MODEL_URL).toURL(), MODEL_SHA256, handler);
 
                 status = "Done! Start the model";
-                isDownloading = false;
                 progress = 1.0f;
-                onComplete.run();
-
             } catch (Exception e) {
-                e.printStackTrace();
-                status = "Error: " + e.getMessage();
-                isDownloading = false;
+                SpeakNoBlocks.LOGGER.error("Could not download the voice model", e);
+                status = "Error: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
                 progress = 0.0f;
+            } finally {
+                isDownloading = false;
             }
-        }).start();
+        }, "Vosk Downloader thread").start();
+    }
+
+    // The installed model is only touched once the new one is downloaded, verified and unzipped
+    static void downloadAndInstall(Path gameDir, URL url, String sha256, VoskHandler handler) throws Exception {
+        Path finalDest = gameDir.resolve("vosk-model");
+        Path oldModel = gameDir.resolve("vosk-model-old");
+        Path tempZip = gameDir.resolve("vosk_temp.zip");
+        Path tempExtractDir = gameDir.resolve("vosk_temp_extract");
+
+        try {
+            // Left behind if the game was closed halfway through
+            deletePath(tempZip);
+            deletePath(tempExtractDir);
+
+            String actualSha256 = download(url, tempZip);
+
+            if (!actualSha256.equalsIgnoreCase(sha256)) {
+                SpeakNoBlocks.LOGGER.error("Expected the model's SHA-256 to be {}, but it was {}", sha256, actualSha256);
+                throw new IOException("the download is corrupted, please try again");
+            }
+
+            status = "Unzipping (this may take a moment)...";
+            unzip(tempZip, tempExtractDir);
+
+            Path modelRoot = findModelRoot(tempExtractDir);
+            if (modelRoot == null) {
+                throw new IOException("Downloaded zip does not contain a valid model structure!");
+            }
+
+            status = "Installing...";
+            handler.stopAndWait();
+            replaceModel(modelRoot, finalDest, oldModel);
+        } finally {
+            deletePath(tempZip);
+            deletePath(tempExtractDir);
+        }
+    }
+
+    /** Downloads the file and returns its SHA-256 hash. */
+    private static String download(URL url, Path dest) throws IOException, NoSuchAlgorithmException {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+
+        URLConnection connection = url.openConnection();
+        connection.setConnectTimeout(TIMEOUT_MS);
+        connection.setReadTimeout(TIMEOUT_MS);
+        long fileSize = connection.getContentLengthLong();
+
+        try (InputStream in = new BufferedInputStream(connection.getInputStream());
+             OutputStream out = Files.newOutputStream(dest)) {
+
+            byte[] dataBuffer = new byte[8192]; // 8KB buffer
+            int bytesRead;
+            long totalRead = 0;
+
+            while ((bytesRead = in.read(dataBuffer)) != -1) {
+                out.write(dataBuffer, 0, bytesRead);
+                digest.update(dataBuffer, 0, bytesRead);
+                totalRead += bytesRead;
+
+                if (fileSize > 0) {
+                    progress = (float) totalRead / fileSize;
+                    int percent = (int) (progress * 100);
+                    status = "Downloading: " + percent + "%";
+                }
+            }
+        }
+
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    /** Swaps in the new model, and puts the old one back if that fails. */
+    private static void replaceModel(Path newModel, Path finalDest, Path oldModel) throws IOException {
+        if (Files.exists(finalDest)) {
+            deletePath(oldModel);
+            Files.move(finalDest, oldModel);
+        }
+
+        try {
+            Files.move(newModel, finalDest);
+        } catch (IOException e) {
+            if (Files.exists(oldModel)) Files.move(oldModel, finalDest);
+            throw e;
+        }
+
+        deletePath(oldModel);
     }
 
     private static Path findModelRoot(Path startDir) throws IOException {

@@ -40,20 +40,8 @@ public class SettingsScreen extends Screen {
         this.addDrawableChild(toggleBtn);
 
         this.downloadBtn = ButtonWidget.builder(Text.of("Download Model (1.8G)"), button -> {
-                    button.active = false;
-                    if (SpeakNoBlocksClient.speechHandler.isActive()) {
-                        SpeakNoBlocksClient.speechHandler.stop();
-                    }
+                    VoskDownloader.startDownload(SpeakNoBlocksClient.speechHandler);
                     this.updateButtons();
-
-                    VoskDownloader.startDownload(() -> {
-                        if (this.client != null) {
-                            this.client.execute(() -> {
-                                button.active = true;
-                                this.updateButtons();
-                            });
-                        }
-                    });
                 })
                 .dimensions(centerX, startY + 48, buttonWidth, buttonHeight)
                 .build();
@@ -68,21 +56,17 @@ public class SettingsScreen extends Screen {
 
     private void updateButtons() {
         VoskHandler handler = SpeakNoBlocksClient.speechHandler;
+        boolean downloading = VoskDownloader.isDownloading;
+
         if (this.toggleBtn != null) {
             this.toggleBtn.setMessage(handler.isActive() ? Text.of("Stop Voice") : Text.of("Start Voice"));
-            this.toggleBtn.active = handler.getState() != VoskHandler.State.STOPPING;
+            // The model can't be loaded while it's being replaced
+            this.toggleBtn.active = !downloading && handler.getState() != VoskHandler.State.STOPPING;
         }
 
         if (this.downloadBtn != null) {
-            if (VoskDownloader.isDownloading) {
-                this.downloadBtn.active = false;
-                this.downloadBtn.setMessage(Text.of("Downloading..."));
-            } else {
-                if (!this.downloadBtn.active) {
-                    this.downloadBtn.active = true;
-                    this.downloadBtn.setMessage(Text.of("Download Model (1.8G)"));
-                }
-            }
+            this.downloadBtn.active = !downloading;
+            this.downloadBtn.setMessage(downloading ? Text.of("Downloading...") : Text.of("Download Model (1.8G)"));
         }
     }
 
