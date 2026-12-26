@@ -5,9 +5,9 @@ import net.minecraft.client.MinecraftClient;
 import org.apache.commons.io.FileUtils;
 
 import java.io.*;
+import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
-import java.net.URLConnection;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -19,12 +19,14 @@ import java.util.zip.ZipInputStream;
 public class VoskDownloader {
 
     private static final String MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-en-us-0.22.zip";
-    // Has to be updated together with MODEL_URL
+    // Has to be updated together with MODEL_URL. Change PARTIAL_DOWNLOAD too then, so that
+    // a partial download of the old model isn't continued with the new one.
     private static final String MODEL_SHA256 = "47f9a81ebb039dbb0bd319175c36ac393c0893b796c2b6303e64cf58c27b69f6";
 
     private static final int TIMEOUT_MS = 30_000;
 
     private static final String MODEL_DIR = "vosk-model";
+    private static final String PARTIAL_DOWNLOAD = "vosk_temp.zip";
 
     // null until a download is started
     private static volatile String status = null;
@@ -39,6 +41,11 @@ public class VoskDownloader {
 
     public static boolean isInstalled() {
         return isModel(gameDir().resolve(MODEL_DIR));
+    }
+
+    /** Whether an interrupted download can be continued. */
+    public static boolean hasPartialDownload() {
+        return Files.exists(gameDir().resolve(PARTIAL_DOWNLOAD));
     }
 
     private static Path gameDir() {
@@ -72,17 +79,19 @@ public class VoskDownloader {
     static void downloadAndInstall(Path gameDir, URL url, String sha256, VoskHandler handler) throws Exception {
         Path finalDest = gameDir.resolve(MODEL_DIR);
         Path oldModel = gameDir.resolve("vosk-model-old");
-        Path tempZip = gameDir.resolve("vosk_temp.zip");
+        Path tempZip = gameDir.resolve(PARTIAL_DOWNLOAD);
         Path tempExtractDir = gameDir.resolve("vosk_temp_extract");
 
         try {
-            // Left behind if the game was closed halfway through
-            deletePath(tempZip);
+            // Left behind if the game was closed while unzipping
             deletePath(tempExtractDir);
 
-            String actualSha256 = download(url, tempZip);
+            download(url, tempZip);
 
+            status = "Verifying...";
+            String actualSha256 = sha256(tempZip);
             if (!actualSha256.equalsIgnoreCase(sha256)) {
+                deletePath(tempZip); // can't be continued, so start over next time
                 SpeakNoBlocks.LOGGER.error("Expected the model's SHA-256 to be {}, but it was {}", sha256, actualSha256);
                 throw new IOException("the download is corrupted, please try again");
             }
@@ -92,47 +101,94 @@ public class VoskDownloader {
 
             Path modelRoot = findModelRoot(tempExtractDir);
             if (modelRoot == null) {
+                deletePath(tempZip); // otherwise the next download would continue from it
                 throw new IOException("Downloaded zip does not contain a valid model structure!");
             }
 
             status = "Installing...";
             handler.stopAndWait();
             replaceModel(modelRoot, finalDest, oldModel);
-        } finally {
             deletePath(tempZip);
+        } finally {
             deletePath(tempExtractDir);
         }
     }
 
-    /** Downloads the file and returns its SHA-256 hash. */
-    private static String download(URL url, Path dest) throws IOException, NoSuchAlgorithmException {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-
-        URLConnection connection = url.openConnection();
-        connection.setConnectTimeout(TIMEOUT_MS);
-        connection.setReadTimeout(TIMEOUT_MS);
-        long fileSize = connection.getContentLengthLong();
-
-        try (InputStream in = new BufferedInputStream(connection.getInputStream());
-             OutputStream out = Files.newOutputStream(dest)) {
-
-            byte[] dataBuffer = new byte[8192]; // 8KB buffer
-            int bytesRead;
-            long totalRead = 0;
-
-            while ((bytesRead = in.read(dataBuffer)) != -1) {
-                out.write(dataBuffer, 0, bytesRead);
-                digest.update(dataBuffer, 0, bytesRead);
-                totalRead += bytesRead;
-
-                if (fileSize > 0) {
-                    progress = (float) totalRead / fileSize;
-                    int percent = (int) (progress * 100);
-                    status = "Downloading: " + percent + "%";
-                }
+    /** Downloads the file, continuing where an earlier attempt stopped. */
+    private static void download(URL url, Path dest) throws IOException {
+        while (true) {
+            long sizeBefore = sizeOf(dest);
+            try {
+                downloadRest(url, dest);
+                return;
+            } catch (IOException e) {
+                // The server tends to stall, so reconnect for as long as that gets us further
+                if (sizeOf(dest) <= sizeBefore) throw e;
+                SpeakNoBlocks.LOGGER.warn("The model download was interrupted at {} bytes, reconnecting: {}", sizeOf(dest), e.toString());
             }
         }
+    }
 
+    private static void downloadRest(URL url, Path dest) throws IOException {
+        long downloaded = sizeOf(dest);
+
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setConnectTimeout(TIMEOUT_MS);
+        connection.setReadTimeout(TIMEOUT_MS);
+        if (downloaded > 0) {
+            connection.setRequestProperty("Range", "bytes=" + downloaded + "-");
+        }
+
+        try {
+            int response = connection.getResponseCode();
+            if (response == 416) return; // nothing left to download
+
+            boolean resuming = response == HttpURLConnection.HTTP_PARTIAL;
+            if (!resuming) downloaded = 0; // the server is sending the whole file
+
+            long remaining = connection.getContentLengthLong();
+            long fileSize = remaining < 0 ? -1 : downloaded + remaining;
+
+            try (InputStream in = connection.getInputStream();
+                 OutputStream out = Files.newOutputStream(dest, StandardOpenOption.CREATE,
+                         resuming ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING)) {
+
+                byte[] dataBuffer = new byte[8192]; // 8KB buffer
+                int bytesRead;
+
+                while ((bytesRead = in.read(dataBuffer)) != -1) {
+                    out.write(dataBuffer, 0, bytesRead);
+                    downloaded += bytesRead;
+
+                    if (fileSize > 0) {
+                        progress = (float) downloaded / fileSize;
+                        int percent = (int) (progress * 100);
+                        status = "Downloading: " + percent + "%";
+                    }
+                }
+            }
+
+            if (downloaded < fileSize) {
+                throw new IOException("the connection was closed early");
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static long sizeOf(Path file) throws IOException {
+        return Files.exists(file) ? Files.size(file) : 0;
+    }
+
+    private static String sha256(Path file) throws IOException, NoSuchAlgorithmException {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = Files.newInputStream(file)) {
+            byte[] buffer = new byte[1 << 16];
+            int bytesRead;
+            while ((bytesRead = in.read(buffer)) != -1) {
+                digest.update(buffer, 0, bytesRead);
+            }
+        }
         return HexFormat.of().formatHex(digest.digest());
     }
 

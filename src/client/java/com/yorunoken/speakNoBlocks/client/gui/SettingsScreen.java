@@ -75,6 +75,7 @@ public class SettingsScreen extends Screen {
     private static String getDownloadLabel() {
         if (VoskDownloader.isDownloading) return "Downloading...";
         if (VoskDownloader.isInstalled()) return "Reinstall Model (1.8G)";
+        if (VoskDownloader.hasPartialDownload()) return "Resume Download (1.8G)";
         return "Download Model (1.8G)";
     }
 
