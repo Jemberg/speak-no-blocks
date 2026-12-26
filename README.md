@@ -31,7 +31,7 @@ This mod must be installed on **both the Client and the Server**.
    - Click the **Mods** button.
    - Find **Speak No Blocks** in the list.
    - Click the **Config** (or Settings) button.
-   - Click **"Download Model"** and wait for the 1.8GB download to finish.
+   - Click **"Download Model"** and wait for the 1.8GB download to finish. You only need to do this once: the model is kept in the `vosk-model` folder inside your game folder.
    
 3. **Join Server**: Once the download is complete, join the server and start speaking!
 

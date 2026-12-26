@@ -24,9 +24,26 @@ public class VoskDownloader {
 
     private static final int TIMEOUT_MS = 30_000;
 
-    public static volatile String status = "Ready";
+    private static final String MODEL_DIR = "vosk-model";
+
+    // null until a download is started
+    private static volatile String status = null;
     public static volatile boolean isDownloading = false;
     public static volatile float progress = 0.0f;
+
+    public static String getStatus() {
+        String current = status;
+        if (current != null) return current;
+        return isInstalled() ? "Installed" : "Not installed";
+    }
+
+    public static boolean isInstalled() {
+        return isModel(gameDir().resolve(MODEL_DIR));
+    }
+
+    private static Path gameDir() {
+        return MinecraftClient.getInstance().runDirectory.toPath();
+    }
 
     public static void startDownload(VoskHandler handler) {
         if (isDownloading) return;
@@ -37,8 +54,7 @@ public class VoskDownloader {
 
         new Thread(() -> {
             try {
-                Path gameDir = MinecraftClient.getInstance().runDirectory.toPath();
-                downloadAndInstall(gameDir, URI.create(MODEL_URL).toURL(), MODEL_SHA256, handler);
+                downloadAndInstall(gameDir(), URI.create(MODEL_URL).toURL(), MODEL_SHA256, handler);
 
                 status = "Done! Start the model";
                 progress = 1.0f;
@@ -54,7 +70,7 @@ public class VoskDownloader {
 
     // The installed model is only touched once the new one is downloaded, verified and unzipped
     static void downloadAndInstall(Path gameDir, URL url, String sha256, VoskHandler handler) throws Exception {
-        Path finalDest = gameDir.resolve("vosk-model");
+        Path finalDest = gameDir.resolve(MODEL_DIR);
         Path oldModel = gameDir.resolve("vosk-model-old");
         Path tempZip = gameDir.resolve("vosk_temp.zip");
         Path tempExtractDir = gameDir.resolve("vosk_temp_extract");
@@ -139,11 +155,14 @@ public class VoskDownloader {
 
     private static Path findModelRoot(Path startDir) throws IOException {
         try (Stream<Path> walk = Files.walk(startDir, 2)) { // Search depth of 2 is enough
-            return walk.filter(p -> Files.isDirectory(p) &&
-                            (Files.exists(p.resolve("conf")) || Files.exists(p.resolve("final.mdl"))))
+            return walk.filter(VoskDownloader::isModel)
                     .findFirst()
                     .orElse(null);
         }
+    }
+
+    private static boolean isModel(Path dir) {
+        return Files.isDirectory(dir) && (Files.exists(dir.resolve("conf")) || Files.exists(dir.resolve("final.mdl")));
     }
 
     private static void unzip(Path zipFile, Path destDir) throws IOException {
