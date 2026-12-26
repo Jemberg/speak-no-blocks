@@ -41,6 +41,7 @@ The config file is located at `config/speak-no-blocks.json`.
 
 ```json
 {
+  "cooldownSeconds": 1.0,
   "voiceCommands": [
     {
       "triggers": ["sand", "send"],
@@ -51,6 +52,7 @@ The config file is located at `config/speak-no-blocks.json`.
 
 ```
 
+- `cooldownSeconds` is how long each player has to wait before they can break blocks again. The server's config decides this, and `0` turns it off.
 - `voiceCommands` is used to determine what blocks will break when players say what word. This is read from each player's own config. Entries without `triggers` or `blocks` are skipped, with a warning in the log.
 
 ## Usage

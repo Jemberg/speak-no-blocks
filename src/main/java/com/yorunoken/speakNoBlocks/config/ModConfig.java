@@ -14,6 +14,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public class ModConfig {
+    private static final double DEFAULT_COOLDOWN_SECONDS = 1.0;
+
+    // minimum time between two triggers from the same player, enforced by the server
+    public double cooldownSeconds = DEFAULT_COOLDOWN_SECONDS;
+
     public List<VoiceEntry> voiceCommands = new ArrayList<>();
 
     private transient Map<String, List<String>> commandCache = null;
@@ -71,6 +76,10 @@ public class ModConfig {
             SpeakNoBlocks.LOGGER.warn("The \"radius\" setting is no longer used and can be removed: blocks break in the 3x3 chunks around each player");
         }
 
+        if (root.has("cooldownSeconds")) {
+            config.cooldownSeconds = parseCooldown(root.get("cooldownSeconds"));
+        }
+
         JsonElement commands = root.get("voiceCommands");
         if (commands instanceof JsonArray array) {
             config.voiceCommands = parseEntries(array);
@@ -79,6 +88,17 @@ public class ModConfig {
         }
 
         return config;
+    }
+
+    private static double parseCooldown(JsonElement element) {
+        try {
+            double seconds = element.getAsDouble();
+            if (Double.isFinite(seconds) && seconds >= 0) return seconds;
+        } catch (RuntimeException e) {
+            // not a number, handled below
+        }
+        SpeakNoBlocks.LOGGER.warn("Invalid \"cooldownSeconds\" in the config ({}), using {}", element, DEFAULT_COOLDOWN_SECONDS);
+        return DEFAULT_COOLDOWN_SECONDS;
     }
 
     // Reads entries one by one, so that a broken one doesn't take the others down with it
