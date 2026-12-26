@@ -1,6 +1,5 @@
 package com.yorunoken.speakNoBlocks;
 
-import com.yorunoken.speakNoBlocks.config.ModConfig;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -10,9 +9,13 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
 import java.util.Set;
 
 public class BlockHandler {
+    // 1 means the player's chunk and the 8 around it (3x3)
+    private static final int CHUNK_RADIUS = 1;
+
     private final MinecraftServer server;
     private final Set<Block> targetBlocks;
 
@@ -22,33 +25,37 @@ public class BlockHandler {
     }
 
     public void breakBlocks() {
-        int r = ModConfig.get().radius;
+        for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+            ServerWorld world = player.getServerWorld();
+            ChunkPos center = player.getChunkPos();
 
+            for (int x = center.x - CHUNK_RADIUS; x <= center.x + CHUNK_RADIUS; x++) {
+                for (int z = center.z - CHUNK_RADIUS; z <= center.z + CHUNK_RADIUS; z++) {
+                    // Skip chunks that aren't loaded, as loading or generating them would freeze the server
+                    if (world.getChunkManager().getWorldChunk(x, z) != null) {
+                        breakBlocksInChunk(world, new ChunkPos(x, z));
+                    }
+                }
+            }
+        }
+    }
+
+    private void breakBlocksInChunk(ServerWorld world, ChunkPos chunk) {
         // hard-coded limits of Minecraft
         int minY = -64;
         int maxY = 319;
 
-        for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-            ServerWorld world = player.getServerWorld();
-            BlockPos playerPos = player.getBlockPos();
+        BlockPos.Mutable pos = new BlockPos.Mutable();
+        for (int x = chunk.getStartX(); x <= chunk.getEndX(); x++) {
+            for (int z = chunk.getStartZ(); z <= chunk.getEndZ(); z++) {
+                for (int y = minY; y <= maxY; y++) {
+                    pos.set(x, y, z);
 
-            int minX = playerPos.getX() - r;
-            int maxX = playerPos.getX() + r;
-            int minZ = playerPos.getZ() - r;
-            int maxZ = playerPos.getZ() + r;
+                    BlockState state = world.getBlockState(pos);
 
-            BlockPos.Mutable pos = new BlockPos.Mutable();
-            for (int x = minX; x <= maxX; x++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    for (int y = minY; y <= maxY; y++) {
-                        pos.set(x, y, z);
-
-                        BlockState state = world.getBlockState(pos);
-
-                        if (targetBlocks.contains(state.getBlock())) {
-                            // world.addBlockBreakParticles(pos, state);
-                            world.setBlockState(pos, Blocks.AIR.getDefaultState(), 3);
-                        }
+                    if (targetBlocks.contains(state.getBlock())) {
+                        // world.addBlockBreakParticles(pos, state);
+                        world.setBlockState(pos, Blocks.AIR.getDefaultState(), 3);
                     }
                 }
             }

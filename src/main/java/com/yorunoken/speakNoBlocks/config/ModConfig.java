@@ -10,8 +10,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public class ModConfig {
-    public int radius = 16;
-
     public List<VoiceEntry> voiceCommands = new ArrayList<>();
 
     private transient Map<String, List<String>> commandCache = null;

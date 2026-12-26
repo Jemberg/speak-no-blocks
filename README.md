@@ -41,13 +41,11 @@ The config file is located at `config/speak-no-blocks.json`.
 
 ```json
 {
-  "radius": 16,
   "voiceCommands": [...]
 }
 
 ```
 
-`radius` is used to determine how far away blocks will break from players.
 `voiceCommands` is used to determine what blocks will break when players say what word.
 
 ## Usage
@@ -55,7 +53,7 @@ The config file is located at `config/speak-no-blocks.json`.
 1. Ensure your microphone is set as the default input device in your OS.
 2. Join the server.
 3. Speak the name of a block ("wood" destroys all types of wood for example).
-4. Valid blocks within the radius will be destroyed.
+4. Matching blocks are destroyed in the 3×3 chunks (48×48 blocks, at every height) around each player.
 
 ## Developer Info
 
