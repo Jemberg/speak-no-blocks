@@ -14,9 +14,9 @@ Grab the latest `.jar` from [Releases](https://github.com/yorunoken/speak-no-blo
 
 ### Requirements
 
-I coded this to work for 1.21.2 because I have no idea how to do versioning
-
-You just need `Fabric API` and `Mod Menu` as dependencies (mod menu is for downloading the local AI model)
+- Minecraft 1.21.2–1.21.11 with Fabric Loader 0.18.4 or newer
+- [Fabric API](https://modrinth.com/mod/fabric-api) on both the client and the server
+- [Mod Menu](https://modrinth.com/mod/modmenu) on the client, which you need for downloading the local AI model
 
 ### Setup Guide
 This mod must be installed on **both the Client and the Server**.
@@ -38,9 +38,9 @@ This mod must be installed on **both the Client and the Server**.
 
 ## Configuration
 
-The config file is located at `config/speak-no-blocks.json`.
+The config file is located at `config/speak-no-blocks.jsonc`. Restart the game or server after changing it.
 
-```json
+```jsonc
 {
   "cooldownSeconds": 1.0,
   "voiceCommands": [
